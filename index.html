@@ -123,9 +123,13 @@
                 cv.divide(dst, blurred, normalized, 255);
                 normalized.convertTo(normalized, cv.CV_8U);
                 
-                // Levels adjustment (Threshold/Clip)
-                // We'll use a simple threshold for white background
-                cv.threshold(normalized, normalized, 220, 255, cv.THRESH_TRUNC);
+                // 4. Adjust levels to get a clean white background
+                // Map [25, 220] to [0, 255]
+                let black_point = 25;
+                let white_point = 220;
+                let alpha = 255 / (white_point - black_point);
+                let beta = -black_point * alpha;
+                normalized.convertTo(normalized, -1, alpha, beta);
                 
                 // Convert back to canvas to get image
                 cv.imshow(canvas, normalized);
