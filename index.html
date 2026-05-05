@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DocScanner Offline</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script async src="https://docs.opencv.org/4.5.4/opencv.js" type="text/javascript"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    <style>
+        :root { --primary: #6366f1; --bg: #0f172a; }
+        body { background: var(--bg); color: white; font-family: 'Inter', sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+        .container { background: rgba(255,255,255,0.05); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.1); padding: 3rem; border-radius: 2rem; width: 500px; text-align: center; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); }
+        .upload-zone { border: 2px dashed rgba(255,255,255,0.1); padding: 3rem; border-radius: 1.5rem; cursor: pointer; transition: 0.3s; margin-top: 2rem; }
+        .upload-zone:hover { border-color: var(--primary); background: rgba(99,102,241,0.05); }
+        #loader { display: none; margin-top: 2rem; }
+        .progress-bar { width: 100%; height: 8px; background: rgba(255,255,255,0.1); border-radius: 4px; overflow: hidden; margin: 10px 0; }
+        .progress-fill { width: 0%; height: 100%; background: var(--primary); transition: 0.3s; }
+        #downloadBtn { display: none; margin-top: 1.5rem; width: 100%; padding: 1rem; background: var(--primary); color: white; border: none; border-radius: 1rem; cursor: pointer; font-weight: 600; text-decoration: none; }
+        .cv-status { font-size: 0.8rem; color: #94a3b8; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>DocScanner <span style="font-size: 0.5em; opacity: 0.5;">WASM</span></h1>
+        <p>Pure Client-Side Processing. No data leaves your computer.</p>
+        
+        <div id="cvStatus" class="cv-status">⏳ Loading OpenCV.js (WebAssembly)...</div>
+
+        <div class="upload-zone" id="dropZone" style="pointer-events: none; opacity: 0.5;">
+            <span style="font-size: 3rem;">📦</span>
+            <p>Drop ZIP here</p>
+            <input type="file" id="fileInput" accept=".zip" style="display: none;">
+        </div>
+
+        <div id="loader">
+            <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+            <p id="statusText" style="font-size: 0.9rem; color: #94a3b8;">Processing...</p>
+        </div>
+
+        <a id="downloadBtn" href="#">Download PDF</a>
+    </div>
+
+    <script>
+        const { jsPDF } = window.jspdf;
+        
+        // Wait for OpenCV to load
+        var cvReady = false;
+        function onOpenCvReady() {
+            document.getElementById('cvStatus').innerHTML = "✅ OpenCV.js Ready";
+            document.getElementById('dropZone').style.pointerEvents = "auto";
+            document.getElementById('dropZone').style.opacity = "1";
+            cvReady = true;
+        }
+        
+        // If script is already loaded
+        if (typeof cv !== 'undefined') onOpenCvReady();
+        else {
+            // Check every second if cv is defined
+            let checkCv = setInterval(() => {
+                if (typeof cv !== 'undefined' && cv.matFromImageData) {
+                    onOpenCvReady();
+                    clearInterval(checkCv);
+                }
+            }, 500);
+        }
+
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const progressFill = document.getElementById('progressFill');
+        const statusText = document.getElementById('statusText');
+        const downloadBtn = document.getElementById('downloadBtn');
+
+        dropZone.onclick = () => fileInput.click();
+        dropZone.ondragover = (e) => { e.preventDefault(); dropZone.style.borderColor = "#6366f1"; };
+        dropZone.ondragleave = () => { dropZone.style.borderColor = "rgba(255,255,255,0.1)"; };
+        dropZone.ondrop = (e) => { e.preventDefault(); handleFile(e.dataTransfer.files[0]); };
+        fileInput.onchange = (e) => handleFile(e.target.files[0]);
+
+        async function handleFile(file) {
+            if (!file || !file.name.endsWith('.zip')) return;
+            
+            document.getElementById('loader').style.display = 'block';
+            downloadBtn.style.display = 'none';
+            statusText.innerText = "Extracting ZIP...";
+            
+            const zip = new JSZip();
+            const contents = await zip.loadAsync(file);
+            const imageFiles = Object.values(contents.files).filter(f => !f.dir && f.name.match(/\.(jpg|jpeg|png)$/i));
+            
+            const pdf = new jsPDF();
+            let processedCount = 0;
+
+            for (let i = 0; i < imageFiles.length; i++) {
+                statusText.innerText = `Processing page ${i+1} of ${imageFiles.length}...`;
+                const imgData = await imageFiles[i].async("blob");
+                const bitmap = await createImageBitmap(imgData);
+                
+                const canvas = document.createElement('canvas');
+                canvas.width = bitmap.width;
+                canvas.height = bitmap.height;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(bitmap, 0, 0);
+                
+                // Process with OpenCV.js
+                let src = cv.imread(canvas);
+                let dst = new cv.Mat();
+                
+                // Grayscale
+                cv.cvtColor(src, dst, cv.COLOR_RGBA2GRAY);
+                
+                // Background Normalization (Simulate our v5 logic)
+                let blurred = new cv.Mat();
+                let ksize = new cv.Size(101, 101);
+                cv.GaussianBlur(dst, blurred, ksize, 0);
+                
+                // Divide: (dst / blurred) * 255
+                // In OpenCV.js we can use cv.divide
+                let normalized = new cv.Mat();
+                dst.convertTo(dst, cv.CV_32F);
+                blurred.convertTo(blurred, cv.CV_32F);
+                cv.divide(dst, blurred, normalized, 255);
+                normalized.convertTo(normalized, cv.CV_8U);
+                
+                // Levels adjustment (Threshold/Clip)
+                // We'll use a simple threshold for white background
+                cv.threshold(normalized, normalized, 220, 255, cv.THRESH_TRUNC);
+                
+                // Convert back to canvas to get image
+                cv.imshow(canvas, normalized);
+                
+                const processedImgData = canvas.toDataURL("image/jpeg", 0.75);
+                
+                if (i > 0) pdf.addPage();
+                
+                // Calculate dimensions to fit PDF
+                const imgProps = pdf.getImageProperties(processedImgData);
+                const pdfWidth = pdf.internal.pageSize.getWidth();
+                const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
+                pdf.addImage(processedImgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+                
+                // Cleanup
+                src.delete(); dst.delete(); blurred.delete(); normalized.delete();
+                
+                processedCount++;
+                progressFill.style.width = (processedCount / imageFiles.length * 100) + "%";
+            }
+            
+            statusText.innerText = "Done!";
+            const pdfBlob = pdf.output('bloburl');
+            downloadBtn.style.display = 'block';
+            downloadBtn.href = pdfBlob;
+            downloadBtn.setAttribute('download', 'scanned_document.pdf');
+        }
+    </script>
+</body>
+</html>

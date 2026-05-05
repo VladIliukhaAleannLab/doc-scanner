@@ -1,0 +1,13 @@
+# Ignore photos and archives
+extracted_photos/
+processed_pages/
+output_photos*/
+*.zip
+*.pdf
+
+# Ignore scripts and other files we don't need on GitHub Pages
+process_docs.py
+requirements.txt
+run_scanner.bat
+web_app.py
+templates/
